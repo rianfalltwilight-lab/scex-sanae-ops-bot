@@ -34,10 +34,15 @@ def _stamp(value):
     return datetime.fromtimestamp(float(value), TZ).strftime('%m-%d %H:%M')
 
 
-def _window(value, default='24h'):
+def _window(value, default='24h', now=None):
     value = str(value or default)
+    if value == 'today':
+        # Since 00:00 Beijing time.
+        now = time.time() if now is None else now
+        midnight = datetime.fromtimestamp(now, TZ).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        return '今天', max(60.0, now - midnight)
     if value not in WINDOWS:
-        raise ValueError('window 只能是 1h、6h、24h 或 7d')
+        raise ValueError('window 只能是 1h、6h、24h、7d 或 today')
     return WINDOW_LABELS[value], WINDOWS[value]
 
 
@@ -118,7 +123,7 @@ def live_verdict(ops_root, max_age=300, now=None):
 
 def trends(ops_root, window='24h', now=None):
     now = time.time() if now is None else now
-    label, seconds = _window(window)
+    label, seconds = _window(window, now=now)
     since = now - seconds
     rows = _tail_rows(Path(ops_root) / 'perf-samples.jsonl', since)
     if not rows:
@@ -126,7 +131,7 @@ def trends(ops_root, window='24h', now=None):
     valid = [r for r in rows if r.get('tick_parser') == 2 and isinstance(r.get('tps'), (int, float))
              and isinstance(r.get('mspt'), (int, float))]
     players = [r for r in rows if isinstance(r.get('players'), (int, float))]
-    lines = [f'窗口：最近{label}（{_stamp(since)}～{_stamp(now)}，北京时间），采样 {len(rows)} 个，'
+    lines = [f'窗口：{"" if window == "today" else "最近"}{label}（{_stamp(since)}～{_stamp(now)}，北京时间），采样 {len(rows)} 个，'
              f'有效性能样本 {len(valid)} 个。']
     if valid:
         tps = [float(r['tps']) for r in valid]

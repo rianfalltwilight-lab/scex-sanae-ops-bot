@@ -220,6 +220,44 @@ class BugLedger:
             self._save(data)
             return item
 
+    def search(self, query='', mod='', status='open', limit=10):
+        """Items matching any word of `query` (title, summary, mod, the reporters' words), best first."""
+        words = [w for w in re.split(r'[\s,，、/|]+', str(query or '').casefold()) if w][:8]
+        mod = str(mod or '').strip().casefold()
+        rows = []
+        for item in self.items():
+            if status in STATUS_LABELS and item['status'] != status:
+                continue
+            haystack = ' '.join([item.get('title') or '', item.get('summary') or '', item.get('mod') or '',
+                                 item.get('mod_name') or ''] + [str(r.get('text') or '') for r in item.get('evidence') or []]
+                                ).casefold()
+            if mod and mod not in (str(item.get('mod') or '') + ' ' + str(item.get('mod_name') or '')).casefold():
+                continue
+            score = sum(1 for word in words if word in haystack)
+            if words and not score:
+                continue
+            rows.append((score, item['updated_at'], item))
+        rows.sort(key=lambda r: (r[0], r[1]), reverse=True)
+        return [item for _score, _updated, item in rows[:max(1, min(int(limit or 10), 20))]], len(rows)
+
+    def format_search(self, query='', mod='', status='open', limit=10):
+        items, total = self.search(query, mod, status, limit)
+        scope = {'open': '未处理的', 'resolved': '已解决的', 'ignored': '已忽略的'}.get(status, '全部')
+        what = '、'.join(x for x in (query and f'“{query}”', mod and f'模组 {mod}') if x) or '全部'
+        head = f'问题反馈账本（AI 从群聊识别加 !bug 提交；共 {len(self.items())} 条）里{scope}、与{what}有关的：'
+        if not items:
+            return head + '没有。'
+        lines = [head + f'{total} 条' + (f'，列出 {len(items)} 条' if total > len(items) else '')]
+        for item in items:
+            mark = '' if item['status'] == 'open' else f'【{STATUS_LABELS[item["status"]]}】'
+            line = mark + self._line(item) + f'｜{CATEGORY_LABELS.get(item["category"], "其他")}'
+            if item.get('summary'):
+                line += '｜' + item['summary'][:120]
+            if item['status'] != 'open' and item.get('close_note'):
+                line += f'｜处理说明：{item["close_note"]}'
+            lines.append(line)
+        return '\n'.join(lines)
+
     # ----- rendering -----
     @staticmethod
     def _line(item):

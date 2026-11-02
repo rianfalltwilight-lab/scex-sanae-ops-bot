@@ -543,6 +543,86 @@ print(json.dumps(out, ensure_ascii=False))
 """
 
 
+# Create's rail network (world/data/create_tracks.dat): per rail graph the stations (name, platform
+# block), summed track length, signal count and a node list thinned to a 4-block grid for "is there a
+# railway near x z". Trains keep only name, carriage count, derailed flag and scheduled stops: where a
+# train is shows where its rider is, so positions stay on the host.
+_RAIL_SCRIPT = _NBT_READER + r"""
+started = time.time()
+out = {'graphs': [], 'trains': [], 'errors': []}
+path = os.path.join(world, 'data', 'create_tracks.dat')
+def ident(v):
+    return ','.join(str(x) for x in v) if isinstance(v, list) else str(v or '')
+def text_of(v):
+    v = '' if v is None else str(v)
+    if v.startswith('{') or v.startswith('"'):
+        try:
+            j = json.loads(v)
+            if isinstance(j, dict):
+                return str(j.get('text') or j.get('translate') or '')
+            return str(j)
+        except Exception:
+            pass
+    return v
+try:
+    data = load(path)
+    out['saved_at'] = os.path.getmtime(path)
+    palette = [str((row or {}).get('Id') or '') for row in data.get('DimensionPalette') or []]
+    def dim(i):
+        return palette[i] if isinstance(i, int) and 0 <= i < len(palette) else str(i)
+    for g in data.get('RailGraphs') or []:
+        nodes = g.get('Nodes') or []
+        pts, dims = [], Counter()
+        for n in nodes:
+            loc = n.get('Location') or {}
+            pos = loc.get('Pos') or [0, 0, 0]
+            # TrackNodeLocation keeps doubled coordinates (half-block precision).
+            pts.append((pos[0] / 2.0, pos[1] / 2.0, pos[2] / 2.0))
+            dims[dim(loc.get('D'))] += 1
+        length = 0.0
+        for i, n in enumerate(nodes):
+            for c in n.get('Connections') or []:
+                j = c.get('To')
+                if isinstance(j, int) and i < j < len(pts):
+                    a, b = pts[i], pts[j]
+                    length += ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5
+        points = g.get('Points') or {}
+        stations = []
+        for s in points.get('create:station') or []:
+            pos = s.get('BlockEntityPos')
+            if isinstance(pos, list) and len(pos) == 3:
+                stations.append({'name': text_of(s.get('Name')), 'pos': [int(v) for v in pos],
+                                 'dim': dim(s.get('BlockEntityDimension'))})
+        seen, thin = set(), []
+        for x, y, z in pts:
+            key = (int(x) // 4, int(z) // 4)
+            if key not in seen:
+                seen.add(key)
+                thin.append([int(round(x)), int(round(z))])
+        ys = sorted(p[1] for p in pts)
+        out['graphs'].append({'id': ident(g.get('Id')), 'dim': dims.most_common(1)[0][0] if dims else '',
+                              'nodes': len(nodes), 'track_m': int(round(length)),
+                              'signals': len(points.get('create:signal') or []),
+                              'y': ys[len(ys) // 2] if ys else None,
+                              'stations': stations, 'points': thin})
+    for t in data.get('Trains') or []:
+        stops = []
+        schedule = ((t.get('Runtime') or {}).get('Schedule') or {})
+        for e in schedule.get('Entries') or []:
+            d = (e.get('Instruction') or {}).get('Data') or {}
+            if isinstance(d, dict) and d.get('Text'):
+                stops.append(text_of(d.get('Text')))
+        out['trains'].append({'name': text_of(t.get('Name')), 'carriages': len(t.get('Carriages') or []),
+                              'derailed': bool(t.get('Derailed')), 'stops': stops[:20],
+                              'graph': ident(t.get('Graph'))})
+except Exception as exc:
+    out['errors'].append('create_tracks ' + type(exc).__name__)
+out['seconds'] = round(time.time() - started, 2)
+# ASCII output: station names stay intact whatever the host's stdout encoding is.
+print(json.dumps(out))
+"""
+
+
 _SECRET = re.compile(r'(?i)\b(password|passwd|token|secret|api[_-]?key)\b\s*[:=]\s*[^\s,;]+')
 _IP = re.compile(r'\b(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}\b')
 
@@ -572,6 +652,24 @@ def tail_log(server, lines=150, *, runner=None):
     lines = max(1, min(int(lines or 150), 400))
     data = _run(server, _TAIL_SCRIPT, {'lines': lines, 'max_bytes': 1024 * 1024}, runner=runner)
     return [_redact(line)[:500] for line in data.get('lines') or []]
+
+
+def log_file(server, lines=3000, *, runner=None):
+    """The end of latest.log for send_file (up to 20000 lines / 8 MiB); IPs and secrets hidden."""
+    lines = max(1, min(int(lines or 3000), 20000))
+    data = _run(server, _TAIL_SCRIPT, {'lines': lines, 'max_bytes': 8 * 1024 * 1024}, runner=runner, timeout=90)
+    return [_redact(line)[:2000] for line in data.get('lines') or []]
+
+
+def crash_file(server, name='', *, runner=None, kind=''):
+    """A whole crash report or hs_err log for send_file (up to 20000 lines)."""
+    name = str(name or '')
+    if name and not (re.fullmatch(r'[A-Za-z0-9_.-]{1,120}\.txt', name) or re.fullmatch(r'hs_err_pid\d{1,10}\.log', name)):
+        raise ValueError('崩溃报告文件名无效')
+    kind = kind if kind in ('crash', 'jvm') else ''
+    data = _run(server, _CRASH_SCRIPT, {'name': name, 'kind': kind, 'lines': 20000}, runner=runner, timeout=90)
+    return {'name': data.get('name') or '', 'names': data.get('names') or [],
+            'lines': [_redact(line)[:2000] for line in data.get('lines') or []]}
 
 
 def crash_report(server, name='', lines=160, *, runner=None, kind=''):
@@ -627,6 +725,13 @@ def vanilla_advancements(server, *, runner=None):
 def market_snapshot(server, *, runner=None):
     """Prices, 20-day history, events, exchange commissions/bars/ledger as last saved; nothing per player."""
     data = _run(server, _MARKET_SCRIPT, {}, runner=runner, timeout=60)
+    data['generated_at'] = time.time()
+    return data
+
+
+def railway_network(server, *, runner=None):
+    """Rail graphs (stations, track length, signals, thinned nodes) and trains from create_tracks.dat."""
+    data = _run(server, _RAIL_SCRIPT, {}, runner=runner, timeout=90)
     data['generated_at'] = time.time()
     return data
 

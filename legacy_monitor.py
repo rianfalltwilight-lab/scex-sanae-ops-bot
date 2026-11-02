@@ -371,6 +371,13 @@ def _lag_watch(row):
                                              details['servercore status'], host, details['tick query'],
                                              details['statistics entities byPlayer'],
                                              details['statistics block-entities byPlayer'])
+        blocks = world_status.parse_statistics(details['statistics block-entities byType'])
+        change = world_status.block_changes(blocks, state.get('blocks'))
+        if change:
+            at = next((i for i, line in enumerate(extra) if line.startswith('运算中的方块实体')), len(extra) - 1)
+            extra.insert(at + 1, change)
+        if blocks:
+            state['blocks'] = world_status.block_counts(blocks)
         text = server_watch.format_lag_alert(PREFIX, streak, details['neoforge tps'], details['list'], extra)
         state['last_alert_at'] = time.time()
         OPS.record_event('lag_alert', text, min_tps=streak['min_tps'], since=streak['start'],

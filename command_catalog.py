@@ -77,7 +77,7 @@ _READ_COMMANDS = tuple(re.compile(pattern + r'$', re.I) for pattern in (
     r'mio_icif bounty (?:list|tables|errors|settings)', r'mio_icif reactor audit(?: \d{1,9})?',
     r'time query (?:day|daytime|gametime)', r'(?:neo)?forge tps(?: \S+)?', r'tps',
     r'spark (?:health|tps)(?: --[a-z-]+)*', r'data get (?:entity|block|storage) [^;]{1,200}',
-    r'locate (?:structure|biome|poi) [a-z0-9_:#/.-]+',
+    # World-generation searches can block the server; `locate` requires confirmation.
     r'scoreboard objectives list', r'scoreboard players (?:list|get) [^;]{1,120}',
     r'team list(?: \S+)?', r'whitelist list', r'banlist(?: (?:ips|players))?',
     r'forceload query(?: [^;]{1,60})?', r'worldborder get', r'datapack list(?: \S+)?',
@@ -99,6 +99,8 @@ _LOW_COMMANDS = tuple(re.compile(pattern + r'$', re.I) for pattern in (
     r'weather (?:clear|rain|thunder)(?: \d{1,6})?',
     r'time (?:set (?:day|night|noon|midnight|\d{1,7})|add \d{1,7})',
     r'say [^\r\n]{1,256}',
+    # A private message to one named player.
+    r'(?:tell|msg|w) [A-Za-z0-9_]{3,16} [^\r\n]{1,256}',
 ))
 
 

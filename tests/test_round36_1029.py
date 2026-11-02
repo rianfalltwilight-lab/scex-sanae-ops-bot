@@ -82,6 +82,7 @@ class BlockCountTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         server = {'id': 'legacy', 'prefix': '[怀旧]', 'server_dir': temp.name}
         pages = Pages()
+        sanae_local_ops._BLOCK_SCAN.clear()
         with mock.patch.dict(os.environ, {'OPS_STATE_BASE': temp.name}), \
                 mock.patch.object(sanae_local_ops, '_resolved_server', return_value=server), \
                 mock.patch.object(sanae_local_ops.server_traffic, 'recover'), \
@@ -90,7 +91,20 @@ class BlockCountTests(unittest.TestCase):
                 mock.patch.object(sanae_local_ops.world_records, 'item_names', return_value=NAMES):
             text = sanae_local_ops.execute_insight('server_world', {'topic': 'machines', 'block': '水车'}, server, False)
         self.assertIn('水车（create:water_wheel） 6 个', text)
+        self.assertTrue(pages.calls)
         self.assertTrue(all(command.startswith('statistics block-entities byType ') for command in pages.calls))
+        # A second block query within a minute reuses the same scan.
+        calls = len(pages.calls)
+        with mock.patch.dict(os.environ, {'OPS_STATE_BASE': temp.name}), \
+                mock.patch.object(sanae_local_ops, '_resolved_server', return_value=server), \
+                mock.patch.object(sanae_local_ops.server_traffic, 'recover'), \
+                mock.patch.object(sanae_local_ops.server_registry, 'query_server',
+                                  side_effect=lambda _server, command: pages(command)), \
+                mock.patch.object(sanae_local_ops.world_records, 'item_names', return_value=NAMES):
+            again = sanae_local_ops.execute_insight('server_world', {'topic': 'machines', 'block': '漏斗'}, server, False)
+        self.assertIn('漏斗（minecraft:hopper） 166 个', again)
+        self.assertEqual(calls, len(pages.calls))
+        sanae_local_ops._BLOCK_SCAN.clear()
         schema = s.SERVER_WORLD['function']['parameters']['properties']
         self.assertIn('block', schema)
 

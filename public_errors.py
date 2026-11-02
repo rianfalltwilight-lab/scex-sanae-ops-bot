@@ -11,6 +11,10 @@ import urllib.error
 def public_failure_label(exc):
     if isinstance(exc, urllib.error.HTTPError):
         return f'HTTP {exc.code}'
+    if type(exc).__name__ == 'RelayThoughtLeak':
+        return '模型回答格式出错'
+    if type(exc).__name__ == 'UpstreamRefusal':
+        return '模型接口拦下了这次请求'
     if type(exc).__name__ == 'RconError':
         # rcon_client raises fixed Chinese phrases intended for operators.
         return str(exc).strip()[:40] or 'RCON 错误'

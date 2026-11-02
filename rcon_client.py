@@ -11,6 +11,8 @@ import socket
 import struct
 import json
 import os
+import re
+import threading
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rcon-config.json')
 
@@ -18,6 +20,25 @@ from request_runtime import remaining_timeout, check_active
 
 class RconError(Exception):
     pass
+
+# Serialize commands from this process per server to reduce shared-buffer interference.
+# Drop stray entity-data output from commands which did not request entity data.
+_EXEC_LOCKS = {}
+_EXEC_LOCKS_GUARD = threading.Lock()
+_STRAY_ENTITY_DATA = re.compile(r'^[^\s\n]{1,40} has the following entity data: [^\n]*(?:\n|$)', re.M)
+
+
+def _exec_lock(host, port):
+    with _EXEC_LOCKS_GUARD:
+        return _EXEC_LOCKS.setdefault((str(host), int(port)), threading.Lock())
+
+
+def clean_output(command, body):
+    """Remove another command's `data get entity` answer from this command's output."""
+    if re.match(r'\s*/?data\s+get\s+entity\b', str(command or ''), re.I):
+        return body
+    return _STRAY_ENTITY_DATA.sub('', body)
+
 
 class RconClient:
     PACKET_CHARS = 4096
@@ -79,7 +100,16 @@ class RconClient:
                 raise RconError('RCON 认证失败')
 
     def exec(self, command):
-        """执行命令并读回完整正文（自动拼接多包响应）。"""
+        """执行命令并读回完整正文（自动拼接多包响应）；同一服务器一次只跑一条。"""
+        lock = _exec_lock(self.host, self.port)
+        if not lock.acquire(timeout=max(1.0, remaining_timeout(15))):
+            raise RconError('RCON 正忙，稍后再试')
+        try:
+            return clean_output(command, self._exec(command))
+        finally:
+            lock.release()
+
+    def _exec(self, command):
         if self._sock is None:
             self._connect()
         cmd_id = self._next_id

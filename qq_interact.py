@@ -4,8 +4,9 @@ Owner decision 10-27: the group owner and admins may have her mute members (defa
 minutes); she also gets light QQ interactions. Who may order what is checked here, at execution
 time, against the live QQ group role, never against the model's reading of the request:
 
-  group_mute      owner/admins only; 5 min by default, 0 lifts a mute, at most 24 h; never an
-                  owner, an admin or herself; only where her own account is an admin
+  group_mute      owner/admins, and her own admins from qq-admins.json; 5 min by
+                  default, 0 lifts a mute, at most 24 h; never an owner, an admin or herself; only where
+                  her own account is an admin
   recall_message  owner/admins only; the quoted message; not the owner's or another admin's
   set_essence     owner/admins only; the quoted message
   qq_poke         anyone; rate-limited per target, per requester and per group
@@ -48,6 +49,9 @@ EMOJI_NAMES = ['点赞', '爱心', '比心', '玫瑰', '笑哭', '捂脸', 'OK',
 SELF_WORDS = frozenset({'我', '自己', '本人', 'me', '俺'})
 MENTION_WORDS = frozenset({'', '他', '她', 'ta', 'TA', '它', '这个人', '那个人', '被@的人', '@的人', '被艾特的人',
                            '艾特的人', '对方'})
+# The sender of the message quoted by the current request.
+QUOTE_WORDS = frozenset({'被引用的人', '引用的人', '被引用消息的人', '引用消息的人', '被引用消息的发送者',
+                         '发这条的人', '这条的发送者', '被回复的人', '回复的人'})
 TOOL_NAMES = frozenset({'group_mute', 'recall_message', 'set_essence', 'qq_poke', 'react_message', 'profile_like',
                         'group_info', 'save_to_album'})
 GROUP_INFO_TOPICS = ('files', 'notices', 'essence', 'honor', 'albums', 'muted')
@@ -85,6 +89,9 @@ class QQInteract:
         self._liked = {}
         self._info = {}
         self.bindings = None            # player_bindings.PlayerBindings when QQ <-> game-name binding is on
+        # uid -> True for configured bot admins, set by the bridge. They may request member
+        # mutes and view mute status; the bot still needs the actual QQ group permission.
+        self.bot_admin = None
         self.describe = None            # urls -> [short description], for album photos (set by the bridge)
 
     # ----- helpers -----
@@ -127,15 +134,20 @@ class QQInteract:
         except OSError:
             pass
 
-    def resolve(self, gid, target, requester, mentions=()):
+    def resolve(self, gid, target, requester, mentions=(), quoted=None):
         """(member row, '') or (None, a sentence saying what is unclear)."""
         text = re.sub(r'^[@＠]', '', str(target or '').strip()).strip()
+        explicit_qq = bool(re.search(r'QQ', text, re.I))
         text = re.sub(r'[（(]?QQ[:：\s]*(\d{5,11})[)）]?', r'\1', text, flags=re.I).strip()
         mentions = [str(uid) for uid in mentions if str(uid) != self.bot]
         if text in SELF_WORDS:
             return self._member(gid, requester)
+        if text in QUOTE_WORDS or (quoted and not mentions and text in MENTION_WORDS):
+            if not quoted:
+                return None, '要禁哪条消息的发送者？引用那条消息再叫我。'
+            return self._quoted_sender(gid, quoted)
         if re.fullmatch(r'\d{5,11}', text):
-            return self._member(gid, text)
+            return self._number_target(gid, text, explicit_qq)
         if text in MENTION_WORDS:
             if len(mentions) == 1:
                 return self._member(gid, mentions[0])
@@ -168,6 +180,37 @@ class QQInteract:
         listed = '、'.join(f'{name_of(row)}（QQ {row.get("user_id")}）' for row in found[:5])
         return None, f'“{text}”对得上好几个人：{listed}{"等" if len(found) > 5 else ""}，说清楚是哪一个。'
 
+    def _quoted_sender(self, gid, message_id):
+        try:
+            message = self.actions.call('get_msg', {'message_id': int(message_id)}) or {}
+        except Exception:
+            message = {}
+        if str(message.get('group_id') or gid) != str(gid):
+            return None, '那条消息不是这个群的。'
+        sender = str(message.get('user_id') or (message.get('sender') or {}).get('user_id') or '')
+        if not sender:
+            return None, '没读到被引用的那条消息是谁发的，说一下群名片或 QQ 号。'
+        return self._member(gid, sender)
+
+    def _number_target(self, gid, text, explicit_qq=False):
+        """Digits may be a QQ number or another member's card; reject ambiguous targets."""
+        if explicit_qq:
+            return self._member(gid, text)
+        try:
+            rows = self.members(gid)
+        except Exception:
+            rows = []
+        carded = [row for row in rows if str(row.get('user_id')) != text
+                  and text in (str(row.get('card') or '').strip(), str(row.get('nickname') or '').strip())]
+        if not carded:
+            return self._member(gid, text)
+        owner = next((row for row in rows if str(row.get('user_id')) == text), None)
+        if owner is None and len(carded) == 1:
+            return carded[0], ''
+        named = '、'.join(f'{name_of(row)}（QQ {row.get("user_id")}）' for row in carded[:3])
+        holder = f'QQ {text}（{name_of(owner)}）' if owner else f'QQ {text}'
+        return None, f'“{text}”既可能是 {holder}，也是 {named} 的群名片；说清楚是哪一个（写“QQ 号码”）。'
+
     def _member(self, gid, uid):
         try:
             row = self.actions.member_info(gid, uid) or {}
@@ -176,6 +219,12 @@ class QQInteract:
         if not row.get('user_id') and not row.get('role'):
             return None, f'QQ {uid} 不在这个群里。'
         return dict(row, user_id=row.get('user_id') or uid), ''
+
+    def _bot_admin(self, uid):
+        try:
+            return bool(self.bot_admin and self.bot_admin(str(uid)))
+        except Exception:
+            return False
 
     def _admin_gate(self, gid, requester, what):
         if self.role(gid, requester) not in ADMIN_ROLES:
@@ -197,7 +246,7 @@ class QQInteract:
         try:
             if name == 'group_mute':
                 return self.mute(gid, requester, args.get('target'), args.get('minutes'), turn.get('mentions') or (),
-                                 str(args.get('reason') or ''))
+                                 str(args.get('reason') or ''), quoted=turn.get('reply_id'))
             if name == 'recall_message':
                 return self.recall(gid, requester, turn.get('reply_id'), str(args.get('reason') or ''))
             if name == 'set_essence':
@@ -218,16 +267,18 @@ class QQInteract:
             return f'QQ 操作没成功（{type(exc).__name__}）。'
         return '未知的 QQ 操作。'
 
-    def mute(self, gid, requester, target, minutes=None, mentions=(), reason=''):
-        refused = self._admin_gate(gid, requester, '禁言群友')
-        if refused:
-            return refused
+    def mute(self, gid, requester, target, minutes=None, mentions=(), reason='', quoted=None):
+        qq_admin = self.role(gid, requester) in ADMIN_ROLES
+        if not qq_admin and not self._bot_admin(requester):
+            return '拒绝：只有群主、管理员和机器人管理员能让我禁言群友。'
+        if self.role(gid, self.bot) not in ADMIN_ROLES:
+            return '这个群里我不是管理员，禁言群友不了。'
         try:
             minutes = MUTE_DEFAULT_MINUTES if minutes in (None, '') else int(minutes)
         except (TypeError, ValueError):
             minutes = MUTE_DEFAULT_MINUTES
         minutes = max(0, min(MUTE_MAX_MINUTES, minutes))
-        row, unclear = self.resolve(gid, target, requester, mentions)
+        row, unclear = self.resolve(gid, target, requester, mentions, quoted=quoted)
         if not row:
             return unclear
         uid, name = str(row['user_id']), name_of(row)
@@ -237,7 +288,8 @@ class QQInteract:
             return f'{name} 是群主或管理员，禁言不了。'
         self.actions.mute(gid, uid, minutes * 60)
         self.audit(action='mute' if minutes else 'unmute', group=gid, requester=requester, target=uid,
-                   target_name=name, minutes=minutes, reason=reason[:120])
+                   target_name=name, minutes=minutes, reason=reason[:120],
+                   **({} if qq_admin else {'via': 'bot-admin'}))
         if not minutes:
             return f'已解除 {name}（QQ {uid}）的禁言。'
         return f'已禁言 {name}（QQ {uid}）{minutes} 分钟。'
@@ -477,7 +529,7 @@ class QQInteract:
         def left(row):
             minutes = max(1, int((int(row.get('shutUpTime') or 0) - now + 59) // 60))
             return f'{minutes // 60} 小时 {minutes % 60} 分钟' if minutes >= 60 else f'{minutes} 分钟'
-        if self.role(gid, requester) not in ADMIN_ROLES:
+        if self.role(gid, requester) not in ADMIN_ROLES and not self._bot_admin(requester):
             # Owner decision 10-28: a member learns only their own mute.
             mine = next((row for row in rows if str(row.get('uin')) == requester), None)
             return (f'你现在被禁言，还剩约 {left(mine)}。' if mine else '你现在没有被禁言。') + '（别人的禁言情况只给群主和管理员看。）'

@@ -14,11 +14,13 @@ import world_records
 import market_audit
 import server_network
 import server_traffic
+import server_chat
 import world_status
 import backup_status
 import lookup_tools
 import mod_lookup
 import player_trail
+import railway_info
 from mod_inventory import scan_installed_mods, format_inventory
 from ops_telemetry import OpsTelemetry
 from runtime_paths import default_path
@@ -32,7 +34,8 @@ INSIGHT_TOOLS = frozenset({'server_trends', 'server_events', 'player_stats', 'qu
                            'search_server_config', 'read_server_config', 'server_world',
                            'quest_progress', 'thaumcraft_progress', 'advancement_progress',
                            'server_market', 'thaumcraft_world', 'machine_profile', 'market_audit',
-                           'server_network', 'server_traffic', 'recipe_lookup', 'mod_info', 'player_trail'})
+                           'server_network', 'server_traffic', 'recipe_lookup', 'mod_info', 'player_trail',
+                           'railway_info'})
 # The bridge sets this to its MC 百科 search: keyword -> (title, intro, link) or None (round 30).
 WIKI_FETCH = None
 ENTITY_ALIASES = {'掉落物': 'minecraft:item', '物品': 'minecraft:item', 'item': 'minecraft:item',
@@ -42,6 +45,9 @@ ADMIN_INSIGHT_TOOLS = frozenset({'search_server_config', 'read_server_config'})
 WORLD_TOPICS = ('chunks', 'entities', 'lag', 'machines', 'host', 'players')
 HOST_CACHE_SECONDS = 30
 _HOST_CACHE = {}
+# Reuse a full statistics scan briefly when one answer asks about several block types.
+BLOCK_SCAN_SECONDS = 60
+_BLOCK_SCAN = {}
 # Admin-started NeoForge timing samples: one at a time, a fresh one at most every 5 minutes.
 PROFILE_COOLDOWN = 300
 _PROFILE_LOCK = threading.Lock()
@@ -163,6 +169,19 @@ def execute_insight(name, args, selected, privileged):
                 names=world_records.aspect_names(Path(mirror) / 'mods' if mirror else None))
         except (OSError, subprocess.SubprocessError) as exc:
             return prefix + f'服务器主机暂时连不上（{type(exc).__name__}），稍后再查。'
+    if name == 'railway_info':
+        # This tool is intended for a deployment's public railway and landmark data.
+        if not server.get('remote_ssh_host'):
+            data = {}
+        else:
+            try:
+                data = railway_info.network(server)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                print(f'[sanae] railway read failed: {type(exc).__name__}', flush=True)
+                data = {}
+        return railway_info.report(server['prefix'], data, railway_info.static_info(server['id']),
+                                   line=str(args.get('line') or '')[:40], place=str(args.get('place') or '')[:40],
+                                   near=str(args.get('near') or '')[:60])
     if name == 'machine_profile':
         if not privileged:
             return '拒绝：机器耗时采样只有管理员能开。'
@@ -195,6 +214,20 @@ def execute_insight(name, args, selected, privileged):
         return prefix + server_insight.read_config(mirror, args.get('path') or '',
                                                    start_line=args.get('start_line') or 1)
     raise ValueError('未知服务器查询工具')
+
+
+def chat_report(args, selected, show_coordinates=False):
+    """server_chat: in-game public chat from the server's logs (round 43); members may ask too."""
+    server = _resolved_server(selected)
+    prefix = server['prefix'] + ' '
+    if not server.get('remote_ssh_host'):
+        return prefix + '这台服务器不在远端主机上，暂时查不了游戏内聊天记录。'
+    config = server_chat.query_config(args)
+    try:
+        data = server_chat.chat_lines(server, config)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return prefix + f'服务器主机暂时连不上（{type(exc).__name__}），稍后再查。'
+    return server_chat.format_chat(server['prefix'], data, config, hide_coordinates=not show_coordinates)
 
 
 def _world(server, args, ops_root, mirror, privileged):
@@ -238,8 +271,11 @@ def _world(server, args, ops_root, mirror, privileged):
     if topic == 'machines':
         block = str(args.get('block') or '').strip().strip('"')[:60]
         if block:
-            return world_status.format_block_count(prefix, block, world_status.scan_statistics(query),
-                                                   world_records.item_names(ops_root))
+            hit = _BLOCK_SCAN.get(server['id'])
+            if not hit or time.time() - hit[0] >= BLOCK_SCAN_SECONDS:
+                hit = (time.time(), world_status.scan_statistics(query))
+                _BLOCK_SCAN[server['id']] = hit
+            return world_status.format_block_count(prefix, block, hit[1], world_records.item_names(ops_root))
         return world_status.format_machines(prefix, query('statistics block-entities byType'),
                                             query('statistics block-entities byType 2'),
                                             query('statistics block-entities byPlayer'),

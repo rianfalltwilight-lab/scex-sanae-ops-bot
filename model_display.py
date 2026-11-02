@@ -100,7 +100,7 @@ def strip_reply_period(text):
     body = text.rstrip()
     if not body.endswith('。'):
         return text
-    content = re.sub(r'^\[CQ:at,qq=\d+\] ?', '', body)
+    content = re.sub(r'^(?:\[CQ:reply,id=-?\d+\])?(?:\[CQ:at,qq=\d+\] ?)?', '', body)
     if content.rsplit('\n', 1)[-1].startswith(('    ', '\t', '>')) or ready_stream_text(content) is None:
         return text
     return body.rstrip('。') + text[len(body):]

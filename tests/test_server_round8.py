@@ -274,7 +274,7 @@ class RiskClassTests(unittest.TestCase):
     def test_classes(self):
         cases = {
             'list': 'read', 'spark health': 'read', 'data get entity Alice Pos': 'read',
-            '/gamerule keepInventory': 'read', 'locate structure minecraft:village_plains': 'read',
+            '/gamerule keepInventory': 'read', 'locate structure minecraft:village_plains': 'confirm',
             'weather clear': 'low', 'time set day': 'low', 'say 大家好': 'low',
             'give Alice minecraft:diamond 64': 'confirm', 'tp Alice 0 64 0': 'confirm', 'op Alice': 'confirm',
             'gamerule keepInventory true': 'confirm', 'execute as @a run kill @s': 'confirm', 'stop': 'confirm',

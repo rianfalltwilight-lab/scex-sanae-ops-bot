@@ -36,10 +36,41 @@ for name in os.listdir(root):
     if name.startswith('hs_err_pid') and name.endswith('.log') and os.path.isfile(path):
         files.append(['jvm', name, os.path.getmtime(path), path])
 
+VANILLA = {'minecraft', 'neoforge', 'brigadier', 'fml_loader', 'fmlcore', 'datafixerupper', 'authlib', 'netty'}
+
+
+def culprit(lines):
+    # First stack: the first frame outside Minecraft/NeoForge/Java names the mod; a commands.*Command
+    # frame names the command, and DedicatedServer.runCommand means the console or RCON ran it.
+    stack, started = [], False
+    for raw in lines:
+        line = raw.strip()
+        if line.startswith('at '):
+            started = True
+            stack.append(line)
+        elif started:
+            break
+    mod = command = origin = ''
+    for line in stack:
+        found = re.match(r'at (?:[A-Z][A-Z-]*/)?([a-z0-9_]+)@[^/]+/([\w.$]+)\.([\w$<>]+)\(', line)
+        if found and not mod and found.group(1) not in VANILLA:
+            mod = found.group(1) + ' ' + found.group(2).rsplit('.', 1)[-1] + '.' + found.group(3)
+        hit = re.search(r'net\.minecraft\.server\.commands\.(\w+?)Command\.', line)
+        if hit and not command:
+            command = hit.group(1).lower()
+        if 'DedicatedServer.lambda$runCommand' in line or 'RconClient' in line:
+            origin = 'console'
+        elif 'ServerGamePacketListenerImpl' in line and 'ommand' in line and not origin:
+            origin = 'player'
+    return mod[:120], command[:40], origin
+
+
 def summary(kind, path):
-    info = {'description': '', 'cause': '', 'subject': '', 'location': ''}
+    info = {'description': '', 'cause': '', 'subject': '', 'location': '', 'mod': '', 'command': '', 'origin': ''}
     with open(path, encoding='utf-8', errors='replace') as stream:
         lines = [stream.readline() for _ in range(900)]
+    if kind != 'jvm':
+        info['mod'], info['command'], info['origin'] = culprit(lines)
     previous = ''
     for raw in lines:
         line = raw.strip()
@@ -137,7 +168,10 @@ def read_remote_crashes(server, state, *, runner=None, now=None, history_seconds
                             'description': str(info.get('description') or '')[:160],
                             'cause': str(info.get('cause') or '')[:220],
                             'subject': str(info.get('subject') or '')[:120],
-                            'location': str(info.get('location') or '')[:60]})
+                            'location': str(info.get('location') or '')[:60],
+                            'mod': str(info.get('mod') or '')[:120],
+                            'command': str(info.get('command') or '')[:40],
+                            'origin': str(info.get('origin') or '')[:10]})
         newest = max([mtime for _, _, mtime in files] + [since])
         if len(seen) > MAX_SEEN:
             seen = dict(sorted(seen.items(), key=lambda item: item[1])[-MAX_SEEN:])
@@ -151,7 +185,12 @@ def render(prefix, report, tz=None):
     from datetime import datetime, timedelta, timezone
     when = datetime.fromtimestamp(report['mtime'], tz or timezone(timedelta(hours=8))).strftime('%m-%d %H:%M')
     label = 'JVM 致命错误' if report['kind'] == 'jvm' else '崩溃'
+    trigger = ''
+    if report.get('command'):
+        who = {'console': '控制台/RCON 执行的', 'player': '玩家执行的'}.get(report.get('origin') or '', '')
+        trigger = f'由{who} {report["command"]} 命令触发'
     parts = [report.get('description'), report.get('subject'),
-             ('位置 ' + report['location']) if report.get('location') else '', report.get('cause')]
+             ('位置 ' + report['location']) if report.get('location') else '', report.get('cause'),
+             ('卡在/出错于 ' + report['mod']) if report.get('mod') else '', trigger]
     body = '｜'.join(part for part in parts if part) or '摘要不可读'
     return f'{prefix} {label} {when}｜{report["name"]}｜{body}'[:600]

@@ -692,6 +692,36 @@ def lag_alert_lines(entities_text, perf_text, item_text='', orb_text='', block_t
     return lines
 
 
+def block_changes(rows, previous, now=None, min_jump=300, max_age=12 * 3600):
+    """'比上次提醒（HH:MM）多：…' for block-entity types that jumped since the last alert; '' otherwise.
+
+    Compare the top block-entity counts with the previous alert, within a bounded age.
+    """
+    previous = previous if isinstance(previous, dict) else {}
+    counts, at = previous.get('counts'), previous.get('at')
+    now = time.time() if now is None else now
+    if not rows or not isinstance(counts, dict) or not counts or not at or now - float(at) > max_age:
+        return ''
+    floor = min(int(v) for v in counts.values())
+    changes = []
+    for label, count in rows[:8]:
+        before = counts.get(label)
+        if before is None:
+            if count >= max(min_jump, floor):
+                changes.append(f'{label} {count}（上次不在前列）')
+        elif count - int(before) >= max(min_jump, int(before) // 2):
+            changes.append(f'{label} {before}→{count}')
+    if not changes:
+        return ''
+    when = datetime.fromtimestamp(float(at), timezone(timedelta(hours=8))).strftime('%H:%M')
+    return f'比上次提醒（{when}）多：' + '、'.join(changes[:4])
+
+
+def block_counts(rows, now=None):
+    """What block_changes compares the next alert with."""
+    return {'at': time.time() if now is None else now, 'counts': {label: int(count) for label, count in rows[:8]}}
+
+
 # ===== admin-started timing sample =====
 
 PROFILE_KINDS = {'blockentity': '方块实体', 'entity': '实体'}

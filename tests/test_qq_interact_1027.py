@@ -77,7 +77,7 @@ class MuteTests(Base):
 
     def test_only_the_owner_and_admins(self):
         qq = self.make()
-        self.assertEqual('拒绝：只有群主和管理员能让我禁言群友。', qq.run('group_mute', {'target': '29'}, GID, SLE))
+        self.assertEqual('拒绝：只有群主、管理员和机器人管理员能让我禁言群友。', qq.run('group_mute', {'target': '29'}, GID, SLE))
         self.assertEqual([], self.qq.calls)
         self.assertEqual([], self.audit_rows())
         qq.run('group_mute', {'target': 'FixtureMember'}, GID, ADMIN)

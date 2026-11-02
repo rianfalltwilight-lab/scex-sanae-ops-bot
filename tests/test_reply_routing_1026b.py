@@ -346,7 +346,8 @@ class ToolCapTests(unittest.TestCase):
         self.assertIn('本轮查询次数已到上限', tool_rows[-1]['content'])
 
     def test_other_tools_still_stop_at_the_cap(self):
-        answer, sent, execute = self.run_cap('run_rcon', 13)
+        # Read-only lookups can summarize results; actions that reach people still stop.
+        answer, sent, execute = self.run_cap('notify_admins', 13)
         self.assertIn('本次已达到工具调用上限', answer)
         self.assertEqual(1, len(sent))
 

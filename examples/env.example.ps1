@@ -17,6 +17,9 @@ $env:SANAE_BRIDGE_PORT = '18790'
 $env:SANAE_MENTION_ONLY = '1'
 $env:SANAE_NAME_CALL_ENABLED = '0'
 $env:SANAE_SILENT_VISION = '0'
+$env:SANAE_LOG_AUTO = '0' # 在 BUG_REPORT_GROUPS 中自动解析明显的崩溃/诊断文件；示例默认关闭
+$env:SANAE_LOG_AUTO_DELAY = '40' # 自动解析等待秒数；仍可引用文件主动要求解析
+$env:SANAE_STARTUP_CATCHUP = '0' # 按需开启：启动后补查最近 240 秒内尚未回应的点名
 $env:SANAE_ENABLE_BACKUP_WATCH = '0'
 $env:SANAE_ENABLE_NAST_SYNC = '0'
 $env:SANAE_ENABLE_LEGACY_MONITOR = '0'
@@ -41,6 +44,7 @@ $env:GEMINI_THINKING_LEVEL = 'high'
 $env:GEMINI_STREAM = '1'
 $env:GEMINI_RETRIES = '2' # 瞬时服务错误的额外重试，仍受整轮超时限制
 $env:SANAE_INTERIM_DELAY = '20' # 较慢请求才发中间等待提示（秒）
+$env:SANAE_WRAP_UP_SECONDS = '90' # 部分只读查询用已有结果收尾；不是整轮硬超时
 # Optional cross-provider fallback; requires a separately configured DeepSeek key.
 # $env:SANAE_TEXT_FALLBACK = 'deepseek'
 # GEMINI_API_KEY 不要写入此文件；生产环境请存入私有 secrets.json 的 gemini_api_key。
@@ -56,6 +60,8 @@ $env:RELAY_G2S = '0' # 状态/TPS 查询仍可用；按需显式开启聊天转�
 # $env:SANAE_FFMPEG = "<ffmpeg executable>"
 # $env:SANAE_NODE = "<Node executable>"
 # $env:SANAE_SILK_MODULE = "<silk-wasm entry module>"
+# $env:SANAE_LLBOT_DATA = '<LLBot local data directory>' # 日志附件只允许读取已配置缓存目录
+# $env:SANAE_MEDIA_CACHE_ROOTS = '<additional cache directory>' # 多目录按平台路径分隔符连接
 
 # Optional server routing and service adapters; see docs/UPDATE-20261025.md.
 # $env:SCE_SERVER_EXTRA_REGISTRY = Join-Path $PSScriptRoot 'servers-extra.json'
@@ -63,6 +69,7 @@ $env:RELAY_G2S = '0' # 状态/TPS 查询仍可用；按需显式开启聊天转�
 # $env:LEGACY_MONITOR_GROUPS = $env:LLBOT_GROUP
 # $env:SANAE_LEGACY_BACKUP_PIPELINE = '<backup pipeline script>'
 # $env:SANAE_MSLX_CONTROL_SCRIPT = '<MSLX control script>'
+# $env:SANAE_MSLX_AUDIT_PATH = '<local fleet-actions.jsonl path>'
 # $env:SANAE_SHOP_MONITOR_ROOT = '<shop monitor data directory>'
 # $env:LEGACY_BACKUP_TOOL_DIR = '<backup tool state directory>'
 
