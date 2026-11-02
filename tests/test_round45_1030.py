@@ -56,19 +56,27 @@ class WrapUpTests(guards.OfflineCase):
 
     def run_turn(self, wrap_up, replies):
         payloads = []
+        clock = [1000.0]
 
         def post(payload, **kwargs):
             payloads.append(dict(payload))
             return replies.pop(0)
+
+        def execute(*args, **kwargs):
+            # Simulate tool latency without relying on the platform clock's resolution.
+            clock[0] += 2.0
+            return 'TPS 18.6，MSPT 54 ms'
+
         with mock.patch.object(s, 'WRAP_UP_SECONDS', wrap_up), \
+                mock.patch.object(s.time, 'monotonic', side_effect=lambda: clock[0]), \
                 mock.patch.object(s, '_text_post', side_effect=post), \
-                mock.patch.object(s, 'execute_tool', return_value='TPS 18.6，MSPT 54 ms'):
+                mock.patch.object(s, 'execute_tool', side_effect=execute):
             answer, _usage, used = s.run_agent('服务器现在卡吗', 'u', True, 'g', selected_server=self.SERVER,
                                                explicit_server=True)
         return answer, payloads
 
     def test_a_long_read_only_turn_answers_from_what_it_has(self):
-        answer, payloads = self.run_turn(0, [self.tool_reply('server_world', {'topic': 'lag'}),
+        answer, payloads = self.run_turn(1, [self.tool_reply('server_world', {'topic': 'lag'}),
                                              guards.model_reply('现在 TPS 18.6，有一点掉刻')])
         self.assertEqual('现在 TPS 18.6，有一点掉刻', answer)
         self.assertEqual(2, len(payloads))
