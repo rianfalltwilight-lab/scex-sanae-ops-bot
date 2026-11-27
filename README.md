@@ -12,7 +12,7 @@
 [`i0czf/minecraft-server-ops-kit`](https://github.com/i0czf/minecraft-server-ops-kit)，
 本仓库是面向 SCEX 真实生产环境的特化与重写版本，不是上游官方发行版。
 
-最新源码同步：[2026-11-02 更新说明](docs/UPDATE-20261102.md)。
+最新源码同步：[2026-11-28 更新说明](docs/UPDATE-20261128.md)。本次只更新公开仓库，不替换现役部署。
 
 - 想知道早苗能做什么：读[能力说明](docs/CAPABILITIES.md)，按使用场景列出例子、权限和数据限制。
 - 想了解或继续开发：读[技术实现](docs/ARCHITECTURE.md)，从 QQ 消息到工具执行、记忆和回复逐层说明。
@@ -35,7 +35,7 @@
 
 | 场景 | 能做什么 | 关键条件 |
 | --- | --- | --- |
-| 群友式陪伴 | 短句接话、连续消息合并、引用追问、适时沉默、表情回应；闲聊与技术回答使用不同节奏 | 角色、触发范围、冷却与自动接话按部署配置；短消息最多 8 条是上限 |
+| 群友式陪伴 | 短句接话、连续消息合并、引用追问、适时沉默、表情回应、可选日语女声；闲聊与技术回答使用不同节奏 | 角色、触发范围、冷却与自动接话按部署配置；短消息最多 8 条是上限 |
 | 记忆与理解 | 按群和用户保存个人记忆、持续事件、说话心得；识别“用户说的”和“自己以前说的” | 有来源与遗忘入口；不等于模型训练或自主改代码 |
 | QQ 与媒体 | 本群历史/转发阅读、图片和音视频理解、可选静默看图、群资料、群文件导出、戳戳与消息回应 | 依赖 OneBot 实际接口；禁言支持另配机器人管理员，撤回/精华/相册写入仍核验 QQ 管理身份 |
 | 日志与文件 | 阅读群友上传的崩溃报告、日志及诊断包，提取错误和版本差异；导出模组清单和报告 | 限大小、格式和缓存目录；只把摘录交给模型，服务器日志/崩溃文件另走管理员与管理群限制 |
@@ -47,7 +47,7 @@
 | 受控运维 | 多服路由、只读日志/配置镜像、备份状态、问题台账、管理通知、受限 RCON 和确认后执行 | 普通查询、低风险写入、高风险确认分开；通用文件写入工具已停用 |
 
 上表描述代码具备的能力，不表示公开示例已经启用全部功能。示例关闭聊天转服、服内事件监控、
-静默看图、玩家轨迹采集、自动日志分析和启动漏答补接等可选项；TPS 和状态查询仍能单独使用。完整例子、依赖与边界见
+静默看图、公告采集、日语语音、玩家轨迹采集、自动日志分析和启动漏答补接等可选项；TPS 和状态查询仍能单独使用。完整例子、依赖与边界见
 [能力说明](docs/CAPABILITIES.md)。
 
 ## 安全边界
@@ -88,12 +88,13 @@ Copy-Item .\start.example.ps1 .\start.ps1
 `SANAE_TEXT_PROVIDER` 设为 `gemini`，配置 `GOOGLE_GEMINI_BASE_URL`、`GEMINI_MODEL` 和
 `GEMINI_THINKING_LEVEL`，并只在未跟踪的 `secrets.json` 中保存 `gemini_api_key`。代码不会在
 未配置时跨 provider 回落。显式设置 `SANAE_TEXT_FALLBACK=deepseek` 后，符合条件的首次调用
-失败可回落到 DeepSeek；已经执行工具的轮次不从头重放。OpenAI 兼容适配使用 `GPT6LUNA_BASE_URL`、
+失败可回落到 DeepSeek；达到配置的慢响应阈值时也可接手，已经执行的工具不从头重放。OpenAI 兼容适配使用 `GPT6LUNA_BASE_URL`、
 `GPT6LUNA_MODEL` 和私有 `gpt6luna_api_key`。
 
 多群、记忆、静默看图和远程服务的基础配置见[前次说明](docs/UPDATE-20261025.md)，
 以前新增开关见[10 月 26 日说明](docs/UPDATE-20261026.md)和[10 月 29 日说明](docs/UPDATE-20261029.md)，
-本次文件解析、查询收尾及铁路资料的配置边界见[11 月 2 日说明](docs/UPDATE-20261102.md)。
+文件解析和铁路资料见[11 月 2 日说明](docs/UPDATE-20261102.md)，
+公告记忆、日语女声和慢响应回落配置见[11 月 28 日说明](docs/UPDATE-20261128.md)。
 
 先在测试群和测试服验证，再运行：
 
@@ -120,6 +121,7 @@ python scripts/test-offline.py
 - `ops_*.py`：运维快照、遥测和确定性查询；
 - `server_insight.py`、`player_progress.py`、`world_status.py`、`world_records.py`：服务、玩家及世界查询；
 - `server_network.py`、`server_traffic.py`、`player_trail.py`、`market_audit.py`：网络、流量、轨迹和游戏经济审计；
+- `announcement_log.py`、`japanese_voice.py`：可选公共公告索引与短日语女声；
 - `qq_interact.py`、`lookup_tools.py`、`backup_status.py`：QQ 互动、资料检索和备份状态；
 - `qq_files.py`、`log_reader.py`、`perf_chart.py`：群文件导出、上传日志解析和性能图表；
 - `server_chat.py`、`railway_info.py`：游戏公屏检索与 Create 铁路资料；

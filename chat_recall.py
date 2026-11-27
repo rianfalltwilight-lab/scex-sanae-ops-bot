@@ -34,7 +34,8 @@ def is_recall(text):
     # is feedback, not a count of the current user's past utterances.
     # Keep subject and speech verb together; a count question may follow a comma.
     same_clause = r'[^，,。.!！?？;；\r\n]'
-    personal = re.search(r'(我|本人|自己)' + same_clause + r'{0,24}(说|提|发言|讲|刷屏).{0,20}(多|几次|多少|频繁|次数|常)', text)
+    personal = re.search(r'(我|本人|自己)' + same_clause + r'{0,24}(说|提|发言|讲|刷屏)(?:' + same_clause
+                         + r'{0,20}(多|几次|多少|频繁|次数|常)|.{0,20}(几次|几遍|多少次|多少遍|多少回|次数|频繁|频率))', text)
     frequent = re.search(r'(我|本人|自己)' + same_clause + r'{0,10}(经常|常常|总是|频繁)' + same_clause + r'{0,12}(说|提|发言|讲|刷屏)', text)
     recent = re.search(r'我(?:最近|平时|经常|常常)' + same_clause + r'{0,8}(说|发|聊).{0,6}(什么|啥)', text)
     # Digging further back than the recent chat ("翻翻记录", "爬楼", "聊天记录里找一下")

@@ -525,6 +525,9 @@ class SocialLite:
             if "related" in reason and now - last < max(30.0, self.cooldown_seconds):
                 return False, "related-cooldown"
             explicit = any(tag in reason for tag in ("direct", "reply", "followup", "closing"))
+            answering = float(group.get("explicitAt") or 0)
+            if score >= 2 and not explicit and answering > last and now - answering < 60:
+                return False, "answering"
             if score >= 2 and not explicit and "spontaneous" not in reason and self.ambient_reply_weight < 1.0:
                 # Stable per-message sampling keeps the tenfold reduction
                 # deterministic for a given event and avoids a global RNG.
@@ -533,6 +536,8 @@ class SocialLite:
                 sample = int(hashlib.sha256(seed.encode("utf-8")).hexdigest()[:8], 16) / 0xFFFFFFFF
                 if sample >= self.ambient_reply_weight:
                     return False, "ambient-weight"
+            if score >= 2 and explicit:
+                group["explicitAt"] = now
             return score >= 2, reason
 
     def is_explicit_interaction(self, event: dict[str, Any]) -> bool:

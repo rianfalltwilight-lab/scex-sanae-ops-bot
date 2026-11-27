@@ -86,3 +86,20 @@ $env:SOCIAL_ARCHIVE_DAYS = '365'
 # $env:LEGACY_CRASH_NOTIFY_GROUPS = $env:LLBOT_MANAGEMENT_GROUP
 # $env:LEGACY_LAG_ALERT_GROUPS = $env:LLBOT_MANAGEMENT_GROUP
 # $env:LEGACY_UPDATE_NOTIFY_GROUPS = $env:LLBOT_MANAGEMENT_GROUP
+
+# 公共公告索引：指定群的公告在部署内共享，只加入可跨群公开的来源。
+$env:SANAE_ANNOUNCEMENT_LOG = '0'
+$env:SANAE_ANNOUNCEMENT_GROUPS = '' # 需要时填公共公告群 ID，逗号分隔
+# $env:ANNOUNCEMENT_LOG_PATH = Join-Path $PSScriptRoot 'state/announcements.json'
+
+# 仅 Gemini + 显式 DeepSeek 回落时生效；0 关闭对应类别，长材料等默认继续等待。
+$env:SANAE_SLOW_CUTOFF = 'ambient=40,chat=45,tool=55'
+
+# 日语女声：文字为主，每次最多一条，与自动表情包互斥。
+# 需要 secrets.json 中的 deepseek_api_key，以及 LLBot 的音频转换和发送支持。
+$env:SANAE_VOICE_ENABLED = '0'
+$env:SANAE_VOICE_GROUPS = '' # 需要时填允许群 ID，逗号分隔
+$env:SANAE_VOICE_MODE = 'occasional' # explicit = 仅明确请求
+$env:SANAE_VOICE_CHANCE = '0.12'
+$env:SANAE_VOICE_COOLDOWN = '300'
+# $env:SANAE_VOICE_CACHE = Join-Path $PSScriptRoot 'state/voice'

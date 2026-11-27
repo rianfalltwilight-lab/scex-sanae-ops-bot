@@ -140,6 +140,7 @@ from conversation_turns import ConversationTurns
 from expression_memory import ExpressionMemory
 from reply_lessons import ReplyLessons
 from silent_vision import SilentVision
+from japanese_voice import VOICE as JAPANESE_VOICE
 from functools import wraps
 
 # RCON 反控命令模块（2026-08-16 按腐竹运维监控工具包 QQConsoleBridge 命令集实现）
@@ -668,8 +669,9 @@ def _fun_judge(context, batch):
 def _fun_notice(item, scene, seconds, decision, recent, gid):
     """Write the notice once more when its first response is unusable."""
     for attempt in (1, 2):
+        extra = {'prefer_fallback': True} if attempt == 2 else {}
         text = _sanae_ai.write_fun_mute_notice(item.get('text', ''), scene, _fun.duration_text(seconds),
-                                               decision.get('reason', ''), recent, scope=str(gid))
+                                               decision.get('reason', ''), recent, scope=str(gid), **extra)
         notice = _fun.clean_notice(_sanae_ai._strip_stray_script(text), rejects=_sanae_ai.unusable_notice)
         if notice or not str(text or '').strip() or '[SILENT]' in str(text).upper() or attempt == 2:
             return notice
@@ -710,8 +712,8 @@ def _fun_apply(item, decision):
             recent = list(_FUN_RECENT_NOTICES)
         notice = _fun_notice(item, scene, seconds, decision, recent, gid)
     except Exception as exc:
-        print(label + f' notice-failed={type(exc).__name__}', flush=True)
-        notice = ''
+        notice = _fun.fixed_notice(scene, seconds)
+        print(label + f' notice-failed={type(exc).__name__}; using the fixed line', flush=True)
     if not notice:
         release()
         _fun_stat('skipped')
@@ -1384,6 +1386,33 @@ def _short_operation_reply(raw):
     return bool(_SHORT_OPERATION_REPLY.match(text))
 
 
+_MUTE_YES = re.compile(r'^(?:对|是|是的|对的|嗯|嗯嗯|没错|就是(?:他|她|ta)|禁吧|禁)[。！!~～\s]*$', re.I)
+
+
+def _qq_mute_pending_reply(raw, gid, uid):
+    try:
+        if not QQ_INTERACT.has_pending_mute(gid, uid):
+            return False
+    except Exception:
+        return False
+    text = re.sub(r'^@?' + BOT_NAME_PATTERN + r'[\s，,：:]*', '', _normalize(raw), flags=re.I).strip()
+    return _short_operation_reply(raw) or bool(_MUTE_YES.match(text))
+
+
+def _qq_mute_confirm_thread(event):
+    """Mute (or drop) the proposed member without a model call; qq_interact checks the roles again."""
+    uid = str(event.get('user_id') or '')
+    gid = event.get('group_id', LLBOT_GROUP)
+    raw = str(event.get('raw_message') or '')
+    try:
+        reply = (QQ_INTERACT.cancel_mute(gid, uid) if _sanae_ai._has_cancellation_intent(raw)
+                 else QQ_INTERACT.confirm_mute(gid, uid))
+    except Exception as exc:
+        reply = f'禁言没成功（{type(exc).__name__}）。'
+    send_group_msg(f'[CQ:at,qq={uid}] {reply}', api=WIKI_API)
+    print(f'[qq] mute confirmation: user={uid} group={gid} reply={reply[:40]}', flush=True)
+
+
 def _pending_operation_reply_thread(event):
     """Confirm or cancel the caller's own pending command without a model call.
 
@@ -2022,6 +2051,47 @@ def _send_web_answer(event, body, reply, group_id, *, prefix=''):
     return True
 
 
+def _send_japanese_voice(event, body, group_id, ticket):
+    """One optional voice after visible text. Failure never resends that text."""
+    clip = None
+    try:
+        if not _reply_current(event):
+            return False
+        ticket['attempted'] = True
+        clip = JAPANESE_VOICE.prepare(body, current=lambda: _reply_current(event))
+        if clip is None:
+            return False
+        if not _reply_current(event):
+            clip['path'].unlink(missing_ok=True)
+            return False
+        actions = OneBotActions(WIKI_API, token=_os.environ.get('LLBOT_API_TOKEN', ''), timeout=45)
+        receipt = actions.send_group(group_id, [{'type': 'record',
+            'data': {'file': clip['path'].resolve().as_uri()}}])
+        mid = (receipt or {}).get('message_id')
+        if mid is None:
+            raise ValueError('Voice receipt has no message ID')
+        ticket['delivered'] = True
+        event['_japanese_voice'] = clip['japanese']
+        ids = REPLY_MESSAGE_IDS.get()
+        if ids is not None:
+            ids.append(str(mid))
+        if REPLY_PERSON.get() and str(group_id) == str(SOCIAL_LITE_GROUP):
+            try:
+                FEEDBACK_STORE.remember_reply(mid, REPLY_PERSON.get(), group_id=group_id)
+            except Exception as exc:
+                print(f'[voice] feedback save failed: {type(exc).__name__}', flush=True)
+        print(f'[voice] sent group={group_id} message_id={mid} voice=stella language=ja '
+              f'seconds={clip["seconds"]:.2f}', flush=True)
+        try:
+            clip['path'].unlink(missing_ok=True)
+        except OSError:
+            pass
+        return True
+    except Exception as exc:
+        print(f'[voice] skipped group={group_id} error={type(exc).__name__}; text already delivered', flush=True)
+        return False
+
+
 def _send_social_answer(event, raw, body, reply, group_id, *, prefix='', learn=False, stickers=True):
     """Send at most eight bubbles including a sticker; never resend a prefix."""
     lines = split_social_reply(body)
@@ -2033,8 +2103,9 @@ def _send_social_answer(event, raw, body, reply, group_id, *, prefix='', learn=F
         lines, body = [reply], reply
     receipts = REPLY_MESSAGE_IDS.get()
     first_receipt = len(receipts) if receipts is not None else 0
-    with _auto_sticker(group_id, raw, body, enabled=stickers) as sticker:
-        if sticker and len(lines) > 7:
+    with JAPANESE_VOICE.reserve(group_id, raw, body, enabled=learn) as voice, \
+            _auto_sticker(group_id, raw, body, enabled=stickers and voice is None) as sticker:
+        if (sticker or voice) and len(lines) > 7:
             lines = lines[:6] + ['\n'.join(lines[6:])]
         lines = [strip_reply_period(line) for line in lines]
         for index, line in enumerate(lines):
@@ -2050,6 +2121,8 @@ def _send_social_answer(event, raw, body, reply, group_id, *, prefix='', learn=F
             _expression_sent()
             if not last:
                 time.sleep(0.35)
+        if voice and _reply_current(event):
+            _send_japanese_voice(event, body, group_id, voice)
         if learn and _reply_current(event):
             def remember():
                 REPLY_LESSONS.record_reply(event, '\n'.join(lines),
@@ -2271,6 +2344,8 @@ def _ai_pending_note(group_id, exclude_message_id=None, now=None):
 
 def _commit_social_outgoing(event, text):
     """Commit local history only while this reply's sources are still live."""
+    if event.get('_japanese_voice'):
+        text += '\n【同条回复的日语语音】' + event['_japanese_voice']
     source_ids = list(event.get('_conversation_source_ids') or [event.get('message_id')])
     source_ids.extend(REPLY_MESSAGE_IDS.get() or ())
     def remember():
@@ -2808,6 +2883,10 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 # 4) @早苗 → 独立 AI 模块（不走 agent）。生产默认要求
                 # OneBot 的真实 at 段；自然点名和普通群聊不再唤醒模型。
                 direct_name_call = direct_name_candidate
+                if _qq_mute_pending_reply(raw, gid, uid):
+                    _start_worker(_qq_mute_confirm_thread, args=(event,))
+                    print(f"[sanae] 禁言待确认直接处理: user={uid}", flush=True)
+                    return
                 if pending_operation_candidate:
                     if _short_operation_reply(raw):
                         _start_worker(_pending_operation_reply_thread, args=(event,))
@@ -3312,6 +3391,9 @@ class BridgeHandler(BaseHTTPRequestHandler):
         pass
 
 if __name__ == '__main__':
+    print(f'[voice] enabled={int(JAPANESE_VOICE.enabled)} language=ja voice=stella '
+          f'mode={JAPANESE_VOICE.mode} chance={JAPANESE_VOICE.chance} '
+          f'cooldown={JAPANESE_VOICE.cooldown:g}s groups={",".join(sorted(JAPANESE_VOICE.groups))}', flush=True)
     print(f'[sanae-fusion] persona=1.1 sourced-memory=1 turns=1 scoped-feedback=1 expression-learning={int(EXPRESSION_LEARNING_ENABLED)} batch=24 cooldown=600s', flush=True)
     print(f'[silent-vision] enabled={int(SILENT_VISION_ENABLED)} group={SOCIAL_LITE_GROUP} ttl=900s worker=1', flush=True)
     _sanae_ai.start_pricing_refresh()
@@ -3326,6 +3408,15 @@ if __name__ == '__main__':
               f'digest={",".join(map(str, sorted(BUG_DIGEST_GROUPS))) or "off"} at {BUG_DIGEST_HOUR}:00', flush=True)
     if _os.environ.get('SANAE_ENABLE_BACKUP_WATCH', '1') == '1':
         _backup_watch.start()
+    if _os.environ.get('SANAE_ANNOUNCEMENT_LOG', '1') == '1':
+        import announcement_log as _announcements
+        import qq_chat_reader as _qq_chat_reader
+        _announce_groups = [int(g) for g in _os.environ.get('SANAE_ANNOUNCEMENT_GROUPS', '').split(',')
+                            if g.strip().isdigit()]
+        threading.Thread(target=_announcements.loop, name='announcements', daemon=True, args=(
+            _announcements.history_reader(_sanae_ai.LLBOT_API, _qq_chat_reader.read_group_chat),
+            _announce_groups)).start()
+        print(f'[announcements] watching groups={",".join(map(str, _announce_groups))} every {_announcements.POLL_SECONDS}s', flush=True)
     if _os.environ.get('SANAE_ENABLE_NAST_SYNC', '1') == '1':
         threading.Thread(target=_nast_ops_sync_loop, name='nast-ops-sync', daemon=True).start()
     if _os.environ.get('PLAYER_TRAIL_ENABLED', '0') == '1':

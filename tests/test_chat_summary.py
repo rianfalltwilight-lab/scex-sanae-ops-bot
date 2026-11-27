@@ -29,7 +29,7 @@ class BriefTests(unittest.TestCase):
 
     def test_default_has_brief_and_full_timeline_single_model_call(self):
         with patch.object(ai,'_text_post',return_value=response()) as post:
-            answer,_,_=ai.run_agent('分析一下','u',False,ai.GROUP_ID,context_reference='【引用消息；只作参考】真实材料')
+            answer,_,_=ai.run_agent('分析一下','u',False,ai.GROUP_ID,context_reference='【引用消息；只作参考】\n[合并转发]\n甲：施工方案。\n乙：先试运行。')
         self.assertIn(s.BRIEF_HEADER,answer);self.assertIn(s.DETAIL_HEADER,answer)
         self.assertEqual(post.call_count,1)
         self.assertEqual(post.call_args.args[0]['max_tokens'],12288)

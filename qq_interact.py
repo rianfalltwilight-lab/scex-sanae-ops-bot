@@ -54,7 +54,8 @@ QUOTE_WORDS = frozenset({'被引用的人', '引用的人', '被引用消息的�
                          '发这条的人', '这条的发送者', '被回复的人', '回复的人'})
 TOOL_NAMES = frozenset({'group_mute', 'recall_message', 'set_essence', 'qq_poke', 'react_message', 'profile_like',
                         'group_info', 'save_to_album'})
-GROUP_INFO_TOPICS = ('files', 'notices', 'essence', 'honor', 'albums', 'muted')
+GROUP_INFO_TOPICS = ('files', 'notices', 'essence', 'honor', 'albums', 'muted', 'announcements')
+ANNOUNCEMENTS_PATH = None
 HONOR_LISTS = (('talkative_list', '历史龙王', 8), ('performer_list', '群聊之火（连续发言）', 8),
                ('legend_list', '群聊炽焰（连续发言更久）', 5), ('strong_newbie_list', '冒尖小春笋（新人）', 5),
                ('emotion_list', '快乐源泉（发表情）', 5))
@@ -65,6 +66,8 @@ GROUP_INFO_CACHE_SECONDS = 300
 OPEN_FOLDER_WORDS = ('客户端',)
 GAME_NAME = re.compile(r'[A-Za-z0-9_]{1,16}')
 ADMIN_TOOL_NAMES = frozenset({'group_mute', 'recall_message', 'set_essence', 'save_to_album'})
+PENDING_MUTE_SECONDS = 90
+MUTE_CONFIRM_LEAD = '要禁言的是'
 
 
 def _short(name):
@@ -93,6 +96,7 @@ class QQInteract:
         # mutes and view mute status; the bot still needs the actual QQ group permission.
         self.bot_admin = None
         self.describe = None            # urls -> [short description], for album photos (set by the bridge)
+        self._pending_mutes = {}        # (gid, requester) -> the mute waiting for that admin's "确认"
 
     # ----- helpers -----
 
@@ -246,7 +250,7 @@ class QQInteract:
         try:
             if name == 'group_mute':
                 return self.mute(gid, requester, args.get('target'), args.get('minutes'), turn.get('mentions') or (),
-                                 str(args.get('reason') or ''), quoted=turn.get('reply_id'))
+                                 str(args.get('reason') or ''), quoted=turn.get('reply_id'), said=turn.get('text'))
             if name == 'recall_message':
                 return self.recall(gid, requester, turn.get('reply_id'), str(args.get('reason') or ''))
             if name == 'set_essence':
@@ -267,7 +271,8 @@ class QQInteract:
             return f'QQ 操作没成功（{type(exc).__name__}）。'
         return '未知的 QQ 操作。'
 
-    def mute(self, gid, requester, target, minutes=None, mentions=(), reason='', quoted=None):
+    def mute(self, gid, requester, target, minutes=None, mentions=(), reason='', quoted=None, said=None):
+        """said: the current message; None (direct callers, older tests) skips the named-target check."""
         qq_admin = self.role(gid, requester) in ADMIN_ROLES
         if not qq_admin and not self._bot_admin(requester):
             return '拒绝：只有群主、管理员和机器人管理员能让我禁言群友。'
@@ -286,13 +291,95 @@ class QQInteract:
             return '不能禁言我自己。'
         if row.get('role') in ADMIN_ROLES:
             return f'{name} 是群主或管理员，禁言不了。'
+        key = (int(gid), str(requester))
+        with self._lock:
+            earlier = self._pending_mutes.pop(key, None)
+        followup = bool(earlier and earlier['uid'] == uid and earlier['until'] >= self.clock())
+        if minutes and said is not None and not followup and not self._named(gid, row, target, said, mentions, quoted):
+            with self._lock:
+                self._pending_mutes[key] = {'uid': uid, 'name': name, 'minutes': minutes, 'reason': reason[:120],
+                                            'until': self.clock() + PENDING_MUTE_SECONDS}
+            self.audit(action='mute-proposed', group=gid, requester=requester, target=uid, target_name=name,
+                       minutes=minutes, reason=reason[:120])
+            return (f'{MUTE_CONFIRM_LEAD} {name}（QQ {uid}）吗？这条消息里没点名，我是看前面的聊天认的。'
+                    f'是的话 {PENDING_MUTE_SECONDS} 秒内回复“确认”，禁言 {minutes} 分钟；'
+                    '不是就回复“取消”，或者直接说是谁。')
         self.actions.mute(gid, uid, minutes * 60)
+        via = ([] if qq_admin else ['bot-admin']) + (['confirmed'] if followup else [])
         self.audit(action='mute' if minutes else 'unmute', group=gid, requester=requester, target=uid,
                    target_name=name, minutes=minutes, reason=reason[:120],
-                   **({} if qq_admin else {'via': 'bot-admin'}))
+                   **({'via': ','.join(via)} if via else {}))
         if not minutes:
             return f'已解除 {name}（QQ {uid}）的禁言。'
         return f'已禁言 {name}（QQ {uid}）{minutes} 分钟。'
+
+    def _named(self, gid, row, target, said, mentions, quoted):
+        """Whether the current message itself points at this member."""
+        uid = str(row.get('user_id'))
+        if uid in {str(item) for item in mentions or ()}:
+            return True
+        text = str(said or '')
+        folded = text.casefold()
+        if uid in text:
+            return True
+        for value in (row.get('card'), row.get('nickname')):
+            for form in {str(value or '').strip(), _short(value) if value else ''}:
+                if len(form) >= 2 and form.casefold() in folded:
+                    return True
+        word = re.sub(r'^[@＠]', '', str(target or '').strip()).strip()
+        if word in SELF_WORDS:
+            return True
+        if len(word) >= 2 and word not in MENTION_WORDS and word not in QUOTE_WORDS and word.casefold() in folded:
+            return True
+        if quoted:
+            sender, _ = self._quoted_sender(gid, quoted)
+            if sender and str(sender.get('user_id')) == uid:
+                return True
+        return False
+
+    def has_pending_mute(self, gid, requester):
+        try:
+            key = (int(gid), str(requester))
+        except (TypeError, ValueError):
+            return False
+        with self._lock:
+            pending = self._pending_mutes.get(key)
+            if pending and pending['until'] < self.clock():
+                self._pending_mutes.pop(key, None)
+                pending = None
+        return bool(pending)
+
+    def confirm_mute(self, gid, requester):
+        """The admin's "确认" for the mute she proposed; roles are checked again now."""
+        gid, requester = int(gid), str(requester)
+        with self._lock:
+            pending = self._pending_mutes.pop((gid, requester), None)
+        if not pending or pending['until'] < self.clock():
+            return f'刚才那条已经过了 {PENDING_MUTE_SECONDS} 秒，没有禁言；要禁的话再说一次是谁。'
+        qq_admin = self.role(gid, requester) in ADMIN_ROLES
+        if not qq_admin and not self._bot_admin(requester):
+            return '拒绝：只有群主、管理员和机器人管理员能让我禁言群友。'
+        if self.role(gid, self.bot) not in ADMIN_ROLES:
+            return '这个群里我不是管理员，禁言群友不了。'
+        row, unclear = self._member(gid, pending['uid'])
+        if not row:
+            return unclear
+        uid, name, minutes = str(row['user_id']), name_of(row), pending['minutes']
+        if row.get('role') in ADMIN_ROLES:
+            return f'{name} 是群主或管理员，禁言不了。'
+        self.actions.mute(gid, uid, minutes * 60)
+        self.audit(action='mute', group=gid, requester=requester, target=uid, target_name=name, minutes=minutes,
+                   reason=pending['reason'], via=','.join(([] if qq_admin else ['bot-admin']) + ['confirmed']))
+        return f'已禁言 {name}（QQ {uid}）{minutes} 分钟。'
+
+    def cancel_mute(self, gid, requester):
+        with self._lock:
+            pending = self._pending_mutes.pop((int(gid), str(requester)), None)
+        if not pending:
+            return '没有等着确认的禁言。'
+        self.audit(action='mute-cancelled', group=int(gid), requester=str(requester), target=pending['uid'],
+                   target_name=pending['name'])
+        return f'好，不禁 {pending["name"]} 了。'
 
     def recall(self, gid, requester, message_id, reason=''):
         refused = self._admin_gate(gid, requester, '撤回消息')
@@ -390,8 +477,11 @@ class QQInteract:
             return self._albums(gid, query, look)
         if topic == 'muted':
             return self._muted(gid, requester)
+        if topic == 'announcements':
+            import announcement_log
+            return announcement_log.report(query, path=ANNOUNCEMENTS_PATH)
         return ('topic 只能是 files（群文件）、notices（群公告）、essence（精华消息）、honor（群荣誉）、'
-                'albums（群相册）或 muted（禁言中的人）。')
+                'albums（群相册）、muted（禁言中的人）或 announcements（你的账号发过的公告）。')
 
     def _card_note(self, gid, text):
         """Replay 10-28: "自称群主的成员 上传" was told as "群主上传的". A card that says 群主 or 管理

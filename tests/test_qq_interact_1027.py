@@ -274,7 +274,7 @@ class ReplyTurnTests(unittest.TestCase):
         with mock.patch.object(s, '_fetch_reply_raw', return_value='刷屏内容'), \
                 mock.patch.object(s, 'run_agent', side_effect=fake_agent):
             s.sanae_reply(raw, OWNER, privileged=True, group_id=GID, force=True, source_message_id=901)
-        self.assertEqual({'mentions': [LOLI], 'reply_id': '555', 'message_id': 901}, captured['qq_turn'])
+        self.assertEqual({'mentions': [LOLI], 'reply_id': '555', 'message_id': 901, 'text': raw}, captured['qq_turn'])
         self.assertIn(f'【本条消息 @ 了：QQ {LOLI}', captured['context_reference'])
 
 

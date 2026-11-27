@@ -167,7 +167,8 @@ class WebPolishTests(unittest.TestCase):
         answer, metadata = self.reply()
         self.assertFalse(metadata['model_answer'])
         self.assertFalse(metadata['web_reply'])
-        self.assertIn('本次请求已停止', answer)
+        self.assertIn('超时停止了，没能答完（已经查了 1 项，没有改动任何东西）', answer)
+        self.assertNotIn('结果未知', answer)
 
     def test_server_command_receipt_stays_deterministic_after_web_search(self):
         self.responses = [self.call('web_search'), self.call('request_console_command')]

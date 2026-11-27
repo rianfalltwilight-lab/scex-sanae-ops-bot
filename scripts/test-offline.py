@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix='sanae-public-test-', dir=repo / 'build/
         'STICKER_MANIFEST', 'SANAE_SHARED_KNOWLEDGE_PATH', 'SOCIAL_LITE_ACTIVITY',
         'PLAYER_BINDINGS_PATH', 'SOCIAL_ARCHIVE_ROOT', 'OPS_STATE_DIR', 'OPS_STATE_BASE',
         'SCE_SERVER_SELECTION_PATH', 'CONVERSATION_MEMORY_PATH', 'EXPRESSION_MEMORY_PATH',
-        'REPLY_LESSONS_PATH', 'OPS_RECIPE_IMAGE_DIR', 'BLUEMAP_SHOT_DIR',
+        'REPLY_LESSONS_PATH', 'ANNOUNCEMENT_LOG_PATH', 'SANAE_VOICE_CACHE', 'OPS_RECIPE_IMAGE_DIR', 'BLUEMAP_SHOT_DIR',
     ):
         os.environ[key] = str(Path(tmp) / key)
     os.chdir(tmp)
@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix='sanae-public-test-', dir=repo / 'build/
 names = sys.argv[1:] or [p.stem for p in sorted((ROOT / 'tests').glob('test_*.py'))]
 results = []
 # Imported module constants must not inherit settings from an operator's live shell.
-config_prefix = re.compile(r'^(SANAE_|SOCIAL_|GEMINI_|GOOGLE_GEMINI_|DEEPSEEK_|GPT6LUNA_|ZHIPU_|SCE_|LLBOT_|EXPRESSION_MEMORY|REPLY_LESSONS|CONVERSATION_MEMORY|SLANG_|FEEDBACK_|STICKER_|OPS_|FUN_MUTE_|RELAY_|LEGACY_|GROUP_CHAT_)')
+config_prefix = re.compile(r'^(SANAE_|SOCIAL_|GEMINI_|GOOGLE_GEMINI_|DEEPSEEK_|GPT6LUNA_|ZHIPU_|SCE_|LLBOT_|EXPRESSION_MEMORY|REPLY_LESSONS|CONVERSATION_MEMORY|SLANG_|FEEDBACK_|STICKER_|OPS_|FUN_MUTE_|RELAY_|LEGACY_|GROUP_CHAT_|ANNOUNCEMENT_)')
 clean_env = {key: value for key, value in os.environ.items() if not config_prefix.match(key)}
 clean_env.update(PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
 for name in names:

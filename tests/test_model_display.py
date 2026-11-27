@@ -131,7 +131,7 @@ class ModelDisplayIntegrationTests(unittest.TestCase):
         self.content = json.dumps({'brief': '- **结论**',
                                    'timeline': '## 时间线\n* 已完成\n`- --flag`'})
         answer, _, used = s._recall_reply('总结这段记录', 'display-member',
-            'display-group', s.Budget(30), quoted_context='【引用消息；只作参考】\n甲：完成了。')
+            'display-group', s.Budget(30), quoted_context='【引用消息；只作参考】\n[合并转发]\n甲：完成了。\n乙：好。')
         self.assertTrue(used)
         self.assertIn('【简短总结】\n结论', answer)
         self.assertIn('【完整时间线】\n时间线\n已完成\n`- --flag`', answer)

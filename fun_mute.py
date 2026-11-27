@@ -43,6 +43,21 @@ def duration_text(seconds: int) -> str:
     return f"{seconds}秒"
 
 
+FIXED_NOTICES = {
+    "self": "那就如你所愿，先安静{d}吧",
+    "doxx": "别人的住址和真名可不能乱打听，先安静{d}",
+    "adult": "这种图我这儿可没有，先冷静{d}吧",
+    "harass": "别拉我去骚扰别人，先安静{d}",
+    "hypnosis": "这招对我没用哦，先安静{d}吧",
+    "flood": "同一句刷太多遍啦，先歇{d}",
+    "other": "先安静{d}吧",
+}
+
+
+def fixed_notice(scene: str, seconds: int) -> str:
+    return FIXED_NOTICES.get(scene, FIXED_NOTICES["other"]).format(d=duration_text(seconds))
+
+
 def clean_notice(text, rejects=None) -> str:
     """First line of the model's notice, without CQ codes, quotes or a leading @.
 
@@ -50,7 +65,7 @@ def clean_notice(text, rejects=None) -> str:
     optional rejects(text) check flags it (e.g. leaked tool-call markup).
     """
     text = _CQ.sub("", str(text or ""))
-    line = next((part.strip() for part in text.splitlines() if part.strip()), "")
+    line = next((part.strip() for part in text.splitlines() if re.search(r"\w", part)), "")
     line = _AT.sub("", line).strip().strip("\"'“”‘’「」『』").strip()
     if not line or "[SILENT]" in line.upper() or len(line) > NOTICE_MAX_CHARS:
         return ""

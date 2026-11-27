@@ -125,7 +125,8 @@ def build(data, static):
             if count > overlap and index not in used:
                 best, overlap = index, count
         info = announced[best] if best is not None else {}
-        if best is not None:
+        registered = best is not None
+        if registered:
             used.add(best)
         centre = {name: (sum(p[0] for p in rows) / len(rows), sum(p[2] for p in rows) / len(rows))
                   for name, rows in platforms.items()}
@@ -149,13 +150,13 @@ def build(data, static):
                              'y': max(p[1] for p in rows) + 1, 'platforms': len(rows),
                              'announced': name in (info.get('stations') or [])})
         missing = [name for name in info.get('stations') or [] if name not in platforms]
-        lines.append({**info, 'stations': stations, 'missing': missing, 'live': True,
+        lines.append({**info, 'stations': stations, 'missing': missing, 'live': True, 'registered': registered,
                       'track_m': graph.get('track_m') or 0, 'signals': graph.get('signals') or 0,
                       'points': graph.get('points') or [], 'dim': graph.get('dim') or ''})
     for index, line in enumerate(announced):
         if index not in used:
             lines.append({**line, 'stations': [{'name': name, 'announced': True} for name in line.get('stations') or []],
-                          'missing': [], 'live': False, 'points': []})
+                          'missing': [], 'live': False, 'registered': True, 'points': []})
     lines.sort(key=lambda row: (row.get('number') is None, row.get('number') or 0))
     return lines
 
@@ -258,13 +259,16 @@ def _trains_line(data, lines):
     return f'存档里有 {len(trains)} 列列车：' + '、'.join(parts) + ('等' if len(trains) > 8 else '') + '。'
 
 
-def _overview(prefix, data, static, lines):
+def _overview(prefix, data, static, lines, extra=()):
     stations = {st['name'] for _, st in _stations(lines)}
     total = sum(_length_km(line) for line in lines)
     network_name = str(static.get('name') or '铁路网')
     head = f'{prefix} {network_name}：{len(lines)} 条线，总长约 {total:.1f} km，{len(stations)} 座车站'
     head += f'，{static.get("builder")}修建。' if static.get('builder') else '。'
     out = [head]
+    if extra:
+        out.append(f'（存档里另外还有 {len(extra)} 段没登记的轨道，共约 {sum(_length_km(l) for l in extra):.1f} km，'
+                   '不算已公布的公共线路，也不列位置。）')
     for line in lines:
         names = [st['name'] for st in line.get('stations') or []]
         meta = '，'.join(v for v in (line.get('area') or '', f'{_length_km(line):.1f} km', f'{len(names)} 站') if v)
@@ -398,10 +402,13 @@ def _near_report(prefix, point, lines, static):
 def report(prefix, data, static, line='', place='', near=''):
     """The railway_info answer. data is railway_network() output (or {} when the host is unreachable)."""
     data, static = data or {}, static or {}
-    lines = build(data, static)
+    every = build(data, static)
+    # Unregistered graphs may reveal private builds; only expose their aggregate count and length.
+    lines = [row for row in every if row.get('registered', True)]
+    extra = [row for row in every if not row.get('registered', True)]
     if not lines:
-        return f'{prefix} 这台服务器没有铁路资料（存档里没有机械动力铁路网，也没有铁路公告）。'
-    live = any(row.get('live') for row in lines)
+        return f'{prefix} 这台服务器没有铁路资料（存档里没有公布过的铁路线，也没有铁路公告）。'
+    live = any(row.get('live') for row in every)
     warning = '' if live else ('（存档里的铁路数据暂时读不到，下面只有公告里的线路和站名，没有坐标。）\n')
     if str(near or '').strip():
         point = parse_point(near)
@@ -417,8 +424,9 @@ def report(prefix, data, static, line='', place='', near=''):
                  else _landmark_report(prefix, hit[1], lines) for hit in hits]
         return warning + '\n\n'.join(parts) + '\n' + _note(static) + _saved(data)
     if str(line or '').strip():
-        hits = find_lines(lines, line)
+        everything = _plain(line) in ('全部', '所有', 'all', '全部线路', '所有线路', '每条线', '各线')
+        hits = lines if everything else find_lines(lines, line)
         if not hits:
             return f'{prefix} 没有「{line}」这条线。现有：' + '、'.join(_label(row) for row in lines) + '。'
-        return warning + '\n\n'.join(_line_report(prefix, row, static) for row in hits[:3]) + '\n' + _note(static) + _saved(data)
-    return warning + _overview(prefix, data, static, lines)
+        return warning + '\n\n'.join(_line_report(prefix, row, static) for row in hits[:len(lines) if everything else 3]) + '\n' + _note(static) + _saved(data)
+    return warning + _overview(prefix, data, static, lines, extra)

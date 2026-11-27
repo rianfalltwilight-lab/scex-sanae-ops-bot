@@ -85,6 +85,33 @@ class ToolMarkupTests(OfflineCase):
 
 
 class DeepSeekFallbackTests(OfflineCase):
+    def test_unavailable_relay_model_retries_chat_on_deepseek(self):
+        error = urllib.error.HTTPError('https://relay.invalid/v1', 404, 'Not Found', {},
+            io.BytesIO(b'{"error":{"code":404,"message":"Model \\"gemini-4-argon\\" is not '
+                       b'supported by any configured account in this group","status":"NOT_FOUND"}}'))
+        # Diagnostics may read the body before the retry classifier runs.
+        self.assertIn('configured account', s._http_error_detail(error))
+        with mock.patch.object(s, '_text_post', side_effect=error) as primary, \
+                mock.patch.object(s, '_post', return_value=model_reply('在呢')) as fallback:
+            answer, usage, used = self.chat()
+        self.assertEqual('在呢', answer)
+        self.assertTrue(usage.model_answer)
+        self.assertTrue(usage.text_fallback)
+        self.assertFalse(used)
+        primary.assert_called_once()
+        fallback.assert_called_once()
+
+    def test_ordinary_not_found_does_not_retry_on_another_provider(self):
+        for body in (b'', b'<html>404 Not Found</html>',
+                     b'{"error":{"message":"Model route not found","status":"NOT_FOUND"}}'):
+            error = urllib.error.HTTPError('https://relay.invalid/v1', 404, 'Not Found', {},
+                                           io.BytesIO(body))
+            with self.subTest(body=body), mock.patch.object(s, '_text_post', side_effect=error), \
+                    mock.patch.object(s, '_post') as fallback:
+                _answer, usage, _used = self.chat()
+            self.assertFalse(usage.model_answer)
+            fallback.assert_not_called()
+
     def test_transport_failure_retries_chat_once_on_deepseek(self):
         with mock.patch.object(s, "_text_post", side_effect=http_error(503)) as primary, \
                 mock.patch.object(s, "_post", return_value=model_reply("晚上好呀")) as fallback:
